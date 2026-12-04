@@ -1,0 +1,8 @@
+Rahgozar Windows 1.1.1
+
+- Replaced manual IP:Port entry with a port-only discovery field.
+- Added port filtering to the public SOCKS5 scanner; candidate IPs are selected from the current public proxy feed.
+- Manual connect now starts a filtered discovery scan and requires a second click to connect after a verified candidate is selected.
+- Retained SOCKS5 HTTPS and YouTube checks, optional UDP verification, sing-box TUN, QUIC fallback, and post-TUN YouTube diagnostics.
+- No proxy is marked usable based on an open TCP port alone.
+- Public proxy availability and YouTube access are network-dependent and are not guaranteed.

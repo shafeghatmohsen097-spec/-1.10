@@ -239,12 +239,14 @@ $script:ConnectLastSequence = 0
 $script:ConnectTimer = New-Object System.Windows.Forms.Timer
 $script:ConnectTimer.Interval = 300
 
-function Start-FastestProxyScan {
+function Start-FastestProxyScan([int]$RequestedPort=0) {
     if ($script:ScanProcess -and -not $script:ScanProcess.HasExited) {
         Add-Log 'آزمایش سرورها از قبل در حال اجراست.'
         return
     }
     $country = [string]$script:CountryBox.SelectedItem
+    if ($RequestedPort -lt 0 -or $RequestedPort -gt 65535) { throw 'پورت باید بین 1 تا 65535 باشد.' }
+    $script:RequestedPort = $RequestedPort
     if (Test-Path $script:ScanStatusPath) { Remove-Item $script:ScanStatusPath -Force -ErrorAction SilentlyContinue }
     $script:ScanLastSequence = 0
     $script:ResultsGrid.Rows.Clear()
@@ -258,7 +260,7 @@ function Start-FastestProxyScan {
         $workerPath = Join-Path $script:Root 'ProxyScanWorker.ps1'
         if (-not (Test-Path $workerPath)) { throw 'فایل ProxyScanWorker.ps1 پیدا نشد.' }
         $powershellPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-        $args = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $workerPath + '" -Country "' + $country.Replace('"','') + '" -OutputPath "' + $script:ScanStatusPath + '"'
+        $args = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $workerPath + '" -Country "' + $country.Replace('"','') + '" -Port ' + [string]$RequestedPort + ' -OutputPath "' + $script:ScanStatusPath + '"'
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $powershellPath
         $psi.Arguments = $args
@@ -384,11 +386,15 @@ function Connect-SystemProxy {
     }
     $proxy = $script:SelectedProxy
     if (-not $proxy) {
-        if (-not $script:HostBox.Text.Trim() -or -not $script:PortBox.Text.Trim()) {
-            [System.Windows.Forms.MessageBox]::Show('اول سرور سریع را پیدا کن یا آدرس و پورت سرور خودت را وارد کن.','راه‌گذر') | Out-Null
+        $portText = ([string]$script:PortBox.Text).Trim()
+        $manualPort = 0
+        if (-not [int]::TryParse($portText,[ref]$manualPort) -or $manualPort -lt 1 -or $manualPort -gt 65535) {
+            [System.Windows.Forms.MessageBox]::Show('یک پورت معتبر بین 1 تا 65535 وارد کن. سپس دوباره دکمه اتصال را بزن.','پورت نامعتبر','OK','Warning') | Out-Null
             return
         }
-        $proxy = [pscustomobject]@{ type=[string]$script:ProtocolBox.SelectedItem; host=$script:HostBox.Text.Trim(); port=[int]$script:PortBox.Text; country='CUSTOM'; speed=0 }
+        Add-Log "جستجوی سرورهای SOCKS5 روی پورت $manualPort آغاز شد؛ IP به‌صورت خودکار از فهرست عمومی پیدا می‌شود."
+        Start-FastestProxyScan -RequestedPort $manualPort
+        return
     }
     if ($proxy.type -eq 'http') {
         $warning = [System.Windows.Forms.MessageBox]::Show('پروکسی HTTP CONNECT فقط TCP را عبور می‌دهد؛ UDP برنامه‌ها و بازی‌ها ممکن است کار نکنند. برای UDP از SOCKS5 دارای UDP یا WireGuard استفاده کن. ادامه می‌دهی؟','محدودیت HTTP','YesNo','Warning')
@@ -597,12 +603,10 @@ $script:CountryBox = New-Object System.Windows.Forms.ComboBox
 $script:CountryBox.Location=New-Object System.Drawing.Point(520,25); $script:CountryBox.Size=New-Object System.Drawing.Size(140,25); $script:CountryBox.DropDownStyle='DropDownList'
 @('همه کشورها','DE','NL','US','GB','FR','CA','TR','PL','RO','SE','CH') | ForEach-Object { [void]$script:CountryBox.Items.Add($_) }; $script:CountryBox.SelectedIndex=0
 $group.Controls.Add($script:CountryBox)
-$group.Controls.Add((New-Label 'نوع سرور دستی' 395 28 110))
-$script:ProtocolBox=New-Object System.Windows.Forms.ComboBox; $script:ProtocolBox.Location=New-Object System.Drawing.Point(285,25); $script:ProtocolBox.Size=New-Object System.Drawing.Size(100,25); $script:ProtocolBox.DropDownStyle='DropDownList'; @('http','socks5') | ForEach-Object { [void]$script:ProtocolBox.Items.Add($_) }; $script:ProtocolBox.SelectedIndex=0; $group.Controls.Add($script:ProtocolBox)
-$group.Controls.Add((New-Label 'آدرس سرور' 670 68 95))
-$script:HostBox=New-Object System.Windows.Forms.TextBox; $script:HostBox.Location=New-Object System.Drawing.Point(470,65); $script:HostBox.Size=New-Object System.Drawing.Size(190,25); $group.Controls.Add($script:HostBox)
-$group.Controls.Add((New-Label 'پورت' 395 68 55))
-$script:PortBox=New-Object System.Windows.Forms.TextBox; $script:PortBox.Location=New-Object System.Drawing.Point(285,65); $script:PortBox.Size=New-Object System.Drawing.Size(100,25); $group.Controls.Add($script:PortBox)
+$group.Controls.Add((New-Label 'پروتکل' 395 28 110))
+$script:ProtocolBox=New-Object System.Windows.Forms.ComboBox; $script:ProtocolBox.Location=New-Object System.Drawing.Point(285,25); $script:ProtocolBox.Size=New-Object System.Drawing.Size(100,25); $script:ProtocolBox.DropDownStyle='DropDownList'; [void]$script:ProtocolBox.Items.Add('socks5'); $script:ProtocolBox.SelectedIndex=0; $script:ProtocolBox.Enabled=$false; $group.Controls.Add($script:ProtocolBox)
+$group.Controls.Add((New-Label 'پورت برای جستجوی IP' 670 68 145))
+$script:PortBox=New-Object System.Windows.Forms.TextBox; $script:PortBox.Location=New-Object System.Drawing.Point(470,65); $script:PortBox.Size=New-Object System.Drawing.Size(190,25); $script:PortBox.MaxLength=5; $group.Controls.Add($script:PortBox)
 $group.Controls.Add((New-Label 'نام کاربری' 670 106 95))
 $script:UsernameBox=New-Object System.Windows.Forms.TextBox; $script:UsernameBox.Location=New-Object System.Drawing.Point(470,103); $script:UsernameBox.Size=New-Object System.Drawing.Size(190,25); $group.Controls.Add($script:UsernameBox)
 $group.Controls.Add((New-Label 'رمز عبور' 395 106 70))
@@ -705,9 +709,18 @@ Add-Type -TypeDefinition $wheelFilterSource -ReferencedAssemblies @($formsAssemb
 $script:WheelFilter = [RahgozarWheelMessageFilter]::new($main,$script:LogBox,$script:ResultsGrid)
 [System.Windows.Forms.Application]::AddMessageFilter($script:WheelFilter)
 
-$script:HostBox.Add_TextChanged({ $script:SelectedProxy = $null })
 $script:PortBox.Add_TextChanged({ $script:SelectedProxy = $null })
-$script:ScanButton.Add_Click({ Start-FastestProxyScan })
+$script:ScanButton.Add_Click({
+    $portText = ([string]$script:PortBox.Text).Trim()
+    if ($portText) {
+        $manualPort = 0
+        if (-not [int]::TryParse($portText,[ref]$manualPort) -or $manualPort -lt 1 -or $manualPort -gt 65535) {
+            [System.Windows.Forms.MessageBox]::Show('پورت باید عددی بین 1 تا 65535 باشد.','پورت نامعتبر') | Out-Null
+            return
+        }
+        Start-FastestProxyScan -RequestedPort $manualPort
+    } else { Start-FastestProxyScan }
+})
 $script:ConnectButton.Add_Click({ Connect-SystemProxy })
 $script:DisconnectButton.Add_Click({ if (-not (Disconnect-WireGuardProfile)) { Disconnect-SystemProxy }; $script:DisconnectButton.Enabled=$false })
 $script:WireGuardButton.Add_Click({ try { Import-WireGuardProfile } catch { Add-Log $_.Exception.Message; [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'WireGuard') | Out-Null } })
