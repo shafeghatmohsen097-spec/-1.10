@@ -40,7 +40,6 @@ jobs:
             README-INSTALL.txt \
             VERSION.txt \
             CHANGELOG-1.1.1.txt \
-            "مجوزها و منابع.txt" \
             sample-tun-config.json
           sha256sum dist/rahgozar-windows-1.1.1.zip | awk '{print $1}' > dist/rahgozar-windows-1.1.1.zip.sha256
       - name: Publish package to repository
