@@ -1,2 +1,2 @@
-Rahgozar Windows 1.1.1
-Manual port-based SOCKS5 discovery + HTTPS/YouTube validation
+Rahgozar Windows 1.1.2
+Manual SOCKS5 IP + port entry with HTTPS validation
