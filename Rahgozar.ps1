@@ -386,15 +386,34 @@ function Connect-SystemProxy {
     }
     $proxy = $script:SelectedProxy
     if (-not $proxy) {
+        $manualIP = ([string]$script:IPBox.Text).Trim()
         $portText = ([string]$script:PortBox.Text).Trim()
+        $parsedIP = $null
         $manualPort = 0
-        if (-not [int]::TryParse($portText,[ref]$manualPort) -or $manualPort -lt 1 -or $manualPort -gt 65535) {
-            [System.Windows.Forms.MessageBox]::Show('یک پورت معتبر بین 1 تا 65535 وارد کن. سپس دوباره دکمه اتصال را بزن.','پورت نامعتبر','OK','Warning') | Out-Null
+        if (-not [System.Net.IPAddress]::TryParse($manualIP,[ref]$parsedIP)) {
+            [System.Windows.Forms.MessageBox]::Show('یک آدرس IP معتبر وارد کن.','IP نامعتبر','OK','Warning') | Out-Null
             return
         }
-        Add-Log "جستجوی سرورهای SOCKS5 روی پورت $manualPort آغاز شد؛ IP به‌صورت خودکار از فهرست عمومی پیدا می‌شود."
-        Start-FastestProxyScan -RequestedPort $manualPort
-        return
+        if (-not [int]::TryParse($portText,[ref]$manualPort) -or $manualPort -lt 1 -or $manualPort -gt 65535) {
+            [System.Windows.Forms.MessageBox]::Show('پورت باید عددی بین 1 تا 65535 باشد.','پورت نامعتبر','OK','Warning') | Out-Null
+            return
+        }
+        Add-Log ('آزمایش پروکسی دستی ' + $manualIP + ':' + $manualPort + ' آغاز شد.')
+        $candidate = [pscustomobject]@{ protocol='socks5'; ip=$manualIP; port=$manualPort; country_code='Manual'; latency_ms=0; uptime_percent=100 }
+        try { $tested = Test-ProxySpeed $candidate } catch { $tested = $null; $script:LastProxyTestError = $_.Exception.Message }
+        if (-not $tested) {
+            $detail = if ($script:LastProxyTestError) { [string]$script:LastProxyTestError } else { 'اتصال SOCKS5 و HTTPS تأیید نشد.' }
+            Add-Log ('آزمایش ' + $manualIP + ':' + $manualPort + ' ناموفق بود: ' + $detail)
+            [System.Windows.Forms.MessageBox]::Show(('این IP و پورت قابل استفاده تأیید نشد.' + [Environment]::NewLine + $detail),'آزمایش ناموفق','OK','Warning') | Out-Null
+            return
+        }
+        $script:SelectedProxy = [pscustomobject]@{
+            type='socks5'; host=$manualIP; port=$manualPort; country='Manual'
+            speed=[double]$tested.Mbps; speed_measured=([double]$tested.Mbps -gt 0)
+            udp_supported=$false; youtube_supported=$null
+        }
+        $proxy = $script:SelectedProxy
+        Add-Log ('پروکسی دستی ' + $manualIP + ':' + $manualPort + ' آزمون HTTPS را پاس کرد؛ آماده‌سازی TUN آغاز می‌شود.')
     }
     if ($proxy.type -eq 'http') {
         $warning = [System.Windows.Forms.MessageBox]::Show('پروکسی HTTP CONNECT فقط TCP را عبور می‌دهد؛ UDP برنامه‌ها و بازی‌ها ممکن است کار نکنند. برای UDP از SOCKS5 دارای UDP یا WireGuard استفاده کن. ادامه می‌دهی؟','محدودیت HTTP','YesNo','Warning')
@@ -593,7 +612,7 @@ $form.Controls.SetChildIndex($main,0)
 $form.Controls.SetChildIndex($header,1)
 
 $group = New-Object System.Windows.Forms.GroupBox
-$group.Text = 'سرور و انتخاب سرعت'; $group.Location = New-Object System.Drawing.Point(14,12); $group.Size = New-Object System.Drawing.Size(830,185); $main.Controls.Add($group)
+$group.Text = 'ورود دستی IP و پورت یا انتخاب خودکار سرور'; $group.Location = New-Object System.Drawing.Point(14,12); $group.Size = New-Object System.Drawing.Size(830,185); $main.Controls.Add($group)
 
 function New-Label($text,$x,$y,$w=120) { $l=New-Object System.Windows.Forms.Label; $l.Text=$text; $l.Location=New-Object System.Drawing.Point($x,$y); $l.Size=New-Object System.Drawing.Size($w,24); return $l }
 function New-Button($text,$x,$y,$w,$color) { $b=New-Object System.Windows.Forms.Button; $b.Text=$text; $b.Location=New-Object System.Drawing.Point($x,$y); $b.Size=New-Object System.Drawing.Size($w,34); $b.FlatStyle='Flat'; $b.BackColor=$color; $b.ForeColor=[System.Drawing.Color]::White; $b.FlatAppearance.BorderSize=0; return $b }
@@ -605,13 +624,13 @@ $script:CountryBox.Location=New-Object System.Drawing.Point(520,25); $script:Cou
 $group.Controls.Add($script:CountryBox)
 $group.Controls.Add((New-Label 'پروتکل' 395 28 110))
 $script:ProtocolBox=New-Object System.Windows.Forms.ComboBox; $script:ProtocolBox.Location=New-Object System.Drawing.Point(285,25); $script:ProtocolBox.Size=New-Object System.Drawing.Size(100,25); $script:ProtocolBox.DropDownStyle='DropDownList'; [void]$script:ProtocolBox.Items.Add('socks5'); $script:ProtocolBox.SelectedIndex=0; $script:ProtocolBox.Enabled=$false; $group.Controls.Add($script:ProtocolBox)
-$group.Controls.Add((New-Label 'پورت برای جستجوی IP' 670 68 145))
-$script:PortBox=New-Object System.Windows.Forms.TextBox; $script:PortBox.Location=New-Object System.Drawing.Point(470,65); $script:PortBox.Size=New-Object System.Drawing.Size(190,25); $script:PortBox.MaxLength=5; $group.Controls.Add($script:PortBox)
-$group.Controls.Add((New-Label 'نام کاربری' 670 106 95))
-$script:UsernameBox=New-Object System.Windows.Forms.TextBox; $script:UsernameBox.Location=New-Object System.Drawing.Point(470,103); $script:UsernameBox.Size=New-Object System.Drawing.Size(190,25); $group.Controls.Add($script:UsernameBox)
-$group.Controls.Add((New-Label 'رمز عبور' 395 106 70))
-$script:PasswordBox=New-Object System.Windows.Forms.TextBox; $script:PasswordBox.Location=New-Object System.Drawing.Point(285,103); $script:PasswordBox.Size=New-Object System.Drawing.Size(100,25); $script:PasswordBox.UseSystemPasswordChar=$true; $group.Controls.Add($script:PasswordBox)
-$script:ScanButton=New-Button 'پیدا کردن سریع‌ترین سرور' 20 25 245 ([System.Drawing.Color]::FromArgb(91,43,165)); $group.Controls.Add($script:ScanButton)
+$group.Controls.Add((New-Label 'IP سرور' 670 68 145))
+$script:IPBox=New-Object System.Windows.Forms.TextBox; $script:IPBox.Location=New-Object System.Drawing.Point(470,65); $script:IPBox.Size=New-Object System.Drawing.Size(190,25); $script:IPBox.MaxLength=45; $group.Controls.Add($script:IPBox)
+$group.Controls.Add((New-Label 'پورت سرور' 670 106 95))
+$script:PortBox=New-Object System.Windows.Forms.TextBox; $script:PortBox.Location=New-Object System.Drawing.Point(470,103); $script:PortBox.Size=New-Object System.Drawing.Size(190,25); $script:PortBox.MaxLength=5; $group.Controls.Add($script:PortBox)
+$script:UsernameBox=New-Object System.Windows.Forms.TextBox
+$script:PasswordBox=New-Object System.Windows.Forms.TextBox
+$script:ScanButton=New-Button 'جستجوی خودکار سرور' 20 25 245 ([System.Drawing.Color]::FromArgb(91,43,165)); $group.Controls.Add($script:ScanButton)
 $group.Controls.Add((New-Label 'سرعت TCP جداگانه سنجیده می‌شود؛ UDP فقط برای سرورهای برتر آزمایش می‌شود.' 20 72 245))
 $script:QuicFallbackCheck = New-Object System.Windows.Forms.CheckBox
 $script:QuicFallbackCheck.Text = 'سازگاری سایت‌ها: غیرفعال‌کردن QUIC (UDP 443)'
@@ -636,7 +655,7 @@ $script:DisconnectButton=New-Button 'قطع اتصال' 390 30 160 ([System.Draw
 $script:WireGuardButton=New-Button 'واردکردن VPN WireGuard' 205 30 170 ([System.Drawing.Color]::FromArgb(65,105,170)); $actions.Controls.Add($script:WireGuardButton)
 $script:OpenDataButton=New-Button 'پوشهٔ تنظیمات' 20 30 165 ([System.Drawing.Color]::FromArgb(100,100,115)); $actions.Controls.Add($script:OpenDataButton)
 
-$script:StatusLabel=New-Object System.Windows.Forms.Label; $script:StatusLabel.Location=New-Object System.Drawing.Point(30,492); $script:StatusLabel.Size=New-Object System.Drawing.Size(800,27); $script:StatusLabel.Font=New-Object System.Drawing.Font('Segoe UI',10,[System.Drawing.FontStyle]::Bold); $script:StatusLabel.Text='آماده — برای شروع، سریع‌ترین سرور را پیدا کن.'; $main.Controls.Add($script:StatusLabel)
+$script:StatusLabel=New-Object System.Windows.Forms.Label; $script:StatusLabel.Location=New-Object System.Drawing.Point(30,492); $script:StatusLabel.Size=New-Object System.Drawing.Size(800,27); $script:StatusLabel.Font=New-Object System.Drawing.Font('Segoe UI',10,[System.Drawing.FontStyle]::Bold); $script:StatusLabel.Text='آماده — IP و پورت را وارد کن و اتصال را بزن.'; $main.Controls.Add($script:StatusLabel)
 $script:ServerLabel=New-Object System.Windows.Forms.Label; $script:ServerLabel.Location=New-Object System.Drawing.Point(30,522); $script:ServerLabel.Size=New-Object System.Drawing.Size(800,25); $script:ServerLabel.Text='سرور انتخاب نشده است.'; $main.Controls.Add($script:ServerLabel)
 $script:LogBox=New-Object System.Windows.Forms.TextBox; $script:LogBox.Location=New-Object System.Drawing.Point(25,555); $script:LogBox.Size=New-Object System.Drawing.Size(810,105); $script:LogBox.Name='RahgozarLogBox'; $script:LogBox.Multiline=$true; $script:LogBox.ReadOnly=$true; $script:LogBox.ScrollBars='Vertical'; $script:LogBox.Font=New-Object System.Drawing.Font('Consolas',8); $main.Controls.Add($script:LogBox)
 $note=New-Object System.Windows.Forms.Label; $note.Location=New-Object System.Drawing.Point(22,668); $note.Size=New-Object System.Drawing.Size(815,44); $note.Text='نکته: سرعت دانلود TCP مستقل از UDP سنجیده می‌شود. سرور ممکن است TCP داشته باشد ولی UDP نداشته باشد؛ در این حالت وب کار می‌کند اما بعضی بازی‌ها/تماس‌ها ممکن است نه. برای تونل سراسری با UDP از WireGuard Full Tunnel استفاده کن. سرور عمومی رایگان امن یا پایدار تضمین‌شده نیست.'; $note.ForeColor=[System.Drawing.Color]::FromArgb(105,65,35); $main.Controls.Add($note)
@@ -709,18 +728,9 @@ Add-Type -TypeDefinition $wheelFilterSource -ReferencedAssemblies @($formsAssemb
 $script:WheelFilter = [RahgozarWheelMessageFilter]::new($main,$script:LogBox,$script:ResultsGrid)
 [System.Windows.Forms.Application]::AddMessageFilter($script:WheelFilter)
 
+$script:IPBox.Add_TextChanged({ $script:SelectedProxy = $null })
 $script:PortBox.Add_TextChanged({ $script:SelectedProxy = $null })
-$script:ScanButton.Add_Click({
-    $portText = ([string]$script:PortBox.Text).Trim()
-    if ($portText) {
-        $manualPort = 0
-        if (-not [int]::TryParse($portText,[ref]$manualPort) -or $manualPort -lt 1 -or $manualPort -gt 65535) {
-            [System.Windows.Forms.MessageBox]::Show('پورت باید عددی بین 1 تا 65535 باشد.','پورت نامعتبر') | Out-Null
-            return
-        }
-        Start-FastestProxyScan -RequestedPort $manualPort
-    } else { Start-FastestProxyScan }
-})
+$script:ScanButton.Add_Click({ Start-FastestProxyScan })
 $script:ConnectButton.Add_Click({ Connect-SystemProxy })
 $script:DisconnectButton.Add_Click({ if (-not (Disconnect-WireGuardProfile)) { Disconnect-SystemProxy }; $script:DisconnectButton.Enabled=$false })
 $script:WireGuardButton.Add_Click({ try { Import-WireGuardProfile } catch { Add-Log $_.Exception.Message; [System.Windows.Forms.MessageBox]::Show($_.Exception.Message,'WireGuard') | Out-Null } })

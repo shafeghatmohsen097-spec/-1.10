@@ -1,0 +1,8 @@
+Rahgozar Windows 1.1.2
+
+- Restored manual server IP and port entry as the direct connection method.
+- Manual mode validates the supplied IP and port, then tests SOCKS5 HTTPS connectivity before starting TUN.
+- Removed username/password fields from the UI; manual mode targets unauthenticated SOCKS5.
+- Kept automatic public proxy discovery as a separate option.
+- Preserved sing-box TUN, YouTube diagnostics, and QUIC fallback.
+- No live Windows runtime test has been performed; connectivity depends on the supplied proxy and network.
