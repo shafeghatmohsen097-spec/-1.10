@@ -13,7 +13,6 @@ on:
       - "README-INSTALL.txt"
       - "VERSION.txt"
       - "CHANGELOG-1.1.1.txt"
-      - "مجوزها و منابع.txt"
       - "sample-tun-config.json"
       - ".github/workflows/package-windows.yml"
 
