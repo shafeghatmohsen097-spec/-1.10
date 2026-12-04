@@ -1,0 +1,9 @@
+﻿Rahgozar Windows 1.0.6
+
+- Fixed a PowerShell 5.1 null-reference crash when curl.exe creates an empty stderr file.
+- Reads stderr with File.ReadAllText and checks for null/empty content before trimming.
+- Handles empty curl stdout safely before parsing the speed-test result.
+- An unexpected exception while testing one proxy now skips that candidate and continues scanning the remaining servers.
+- Temporary stderr-file cleanup can no longer hide the original test outcome.
+
+The previously observed error was consistent with calling .Trim() on Get-Content output when curl's stderr file was empty. This release makes that path null-safe.

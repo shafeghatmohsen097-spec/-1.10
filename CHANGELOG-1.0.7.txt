@@ -1,0 +1,6 @@
+﻿Rahgozar Windows 1.0.7
+UTF-8 JSON BOM fix for sing-box
+
+- Writes active-config.json as UTF-8 without BOM; Windows PowerShell 5.1 Set-Content -Encoding UTF8 writes a BOM that sing-box rejects.
+- ConnectionWorker normalizes existing UTF-8 BOM and UTF-16 BOM config files to UTF-8 without BOM before running sing-box validation.
+- Keeps the existing TUN, scanner, UI responsiveness, and null-safe scan behavior.

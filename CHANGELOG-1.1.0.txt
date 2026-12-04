@@ -1,0 +1,8 @@
+Rahgozar Windows 1.1.0
+
+- Added a per-proxy YouTube HTTPS check using socks5h, so the proxy resolves YouTube through the proxy itself.
+- The scanner now selects only a proxy that passed the YouTube endpoint check; it reports when none of the tested public relays can reach YouTube.
+- Added YouTube reachability state to the results table.
+- Changed DNS strategy to ipv4_only to avoid IPv6/AAAA stalls with public IPv4-only SOCKS5 relays.
+- Added an end-to-end YouTube check after TUN becomes active, using the Windows route (without explicitly configuring curl to use a proxy).
+- No claim is made that a public proxy can reach YouTube unless the endpoint test passes.

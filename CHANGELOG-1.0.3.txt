@@ -1,0 +1,9 @@
+Rahgozar Windows 1.0.3
+=======================
+- Fixed the SOCKS5 speed-test logic: TCP download testing no longer requires UDP ASSOCIATE.
+- Public SOCKS5 servers that support TCP CONNECT but not UDP are no longer incorrectly rejected.
+- UDP is now checked separately for the three fastest TCP candidates.
+- The results table shows UDP test status separately from download Mbps.
+- If no tested server supports UDP, the fastest TCP server can still be selected with a clear compatibility warning.
+- Failed TCP download attempts now log curl/HTTP/partial-download diagnostics.
+- Kept the 1.0.2 scroll fixes and UTF-8 BOM for Windows PowerShell 5.1.

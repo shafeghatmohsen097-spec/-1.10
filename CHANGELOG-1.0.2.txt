@@ -1,0 +1,8 @@
+﻿Rahgozar Windows 1.0.2
+=======================
+- Fixed vertical scrolling in the main WinForms panel.
+- Routed mouse-wheel messages to the main panel even when buttons or labels have focus.
+- Preserved native scrolling inside the results grid and log area.
+- Added PageUp, PageDown, Home, and End keyboard scrolling.
+- Set a minimum scrollable content height and corrected header/content docking order.
+- Kept UTF-8 BOM encoding for Windows PowerShell 5.1.

@@ -1,0 +1,10 @@
+﻿Rahgozar Windows 1.0.8 — Proxy response diagnosis
+
+- Replaced the single Cloudflare-only download test with three independent download endpoints.
+- Added HTTPS connectivity-only fallback tests (ipify, Google 204, example.com).
+- A SOCKS5 proxy that successfully tunnels HTTPS is kept even if speed-test hosts are blocked; its speed is shown as unknown rather than as no response.
+- Added per-endpoint failure diagnostics to the scan log.
+- Expanded the candidate shortlist from 12 to 18.
+- UI now displays unknown speed explicitly and keeps the reachable proxy selectable.
+
+This does not make offline public proxies work. If TCP/SOCKS5/HTTPS all fail, the proxy is unreachable from the current network or is offline.

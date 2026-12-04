@@ -1,0 +1,324 @@
+﻿param(
+    [Parameter(Mandatory=$true)][string]$Country,
+    [Parameter(Mandatory=$true)][string]$OutputPath
+)
+$ErrorActionPreference = 'Stop'
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
+$script:Sequence = 0
+$script:LastError = $null
+
+function Write-ScanState([string]$Status, [string]$Log, [object[]]$Results, [bool]$Done=$false, [string]$ErrorMessage=$null, $Best=$null) {
+    $script:Sequence++
+    $payload = [ordered]@{
+        Sequence = $script:Sequence
+        Status = $Status
+        Log = $Log
+        Results = @($Results)
+        Done = $Done
+        Error = $ErrorMessage
+        Best = $Best
+    }
+    $tempPath = $OutputPath + '.tmp'
+    $json = $payload | ConvertTo-Json -Depth 10
+    [System.IO.File]::WriteAllText($tempPath, $json, (New-Object System.Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tempPath -Destination $OutputPath -Force
+}
+
+function Get-ProxyList([string]$Protocol) {
+    $url = "https://cdn.jsdelivr.net/gh/ProxyScrape/free-proxy-list@main/proxies/protocols/$Protocol/data.json"
+    $data = Invoke-RestMethod -Uri $url -TimeoutSec 25
+    return @($data)
+}
+
+function Read-ExactBytes([System.IO.Stream]$Stream,[int]$Length) {
+    $buffer = New-Object byte[] $Length
+    $offset = 0
+    while ($offset -lt $Length) {
+        $read = $Stream.Read($buffer,$offset,$Length-$offset)
+        if ($read -le 0) { throw 'SOCKS5 reply was incomplete.' }
+        $offset += $read
+    }
+    return ,$buffer
+}
+
+function Test-Socks5Udp($Candidate) {
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    $udp = $null
+    try {
+        $async = $tcp.BeginConnect([string]$Candidate.ip,[int]$Candidate.port,$null,$null)
+        if (-not $async.AsyncWaitHandle.WaitOne(2500)) { throw 'TCP connection timeout.' }
+        $tcp.EndConnect($async)
+        $stream = $tcp.GetStream(); $stream.ReadTimeout=2500; $stream.WriteTimeout=2500
+        [byte[]]$hello = @(5,1,0)
+        $stream.Write($hello,0,$hello.Length)
+        $greet = Read-ExactBytes $stream 2
+        if ($greet[0] -ne 5 -or $greet[1] -ne 0) { throw 'SOCKS5 no-auth method unavailable.' }
+        [byte[]]$associate = @(5,3,0,1,0,0,0,0,0,0)
+        $stream.Write($associate,0,$associate.Length)
+        $head = Read-ExactBytes $stream 4
+        if ($head[0] -ne 5 -or $head[1] -ne 0) { throw 'UDP ASSOCIATE rejected.' }
+        $relayAddress = $null; $portBytes = $null
+        switch ([int]$head[3]) {
+            1 {
+                $tail=Read-ExactBytes $stream 6
+                $addrBytes=New-Object byte[] 4; [Array]::Copy($tail,0,$addrBytes,0,4)
+                $relayAddress=New-Object System.Net.IPAddress -ArgumentList (,$addrBytes)
+                $portBytes=@($tail[4],$tail[5])
+            }
+            3 {
+                $lenBytes=Read-ExactBytes $stream 1; $len=[int]$lenBytes[0]
+                $tail=Read-ExactBytes $stream ($len+2)
+                $domain=[System.Text.Encoding]::ASCII.GetString($tail,0,$len)
+                $resolved = [System.Net.Dns]::GetHostAddresses($domain) | Where-Object { $_.AddressFamily -eq [System.Net.Sockets.AddressFamily]::InterNetwork }
+                $relayAddress = $resolved | Select-Object -First 1
+                $portBytes=@($tail[$len],$tail[$len+1])
+            }
+            4 { throw 'IPv6 UDP relay is not supported by this probe.' }
+            default { throw 'Unknown relay address type.' }
+        }
+        if (-not $relayAddress -or $relayAddress.ToString() -eq '0.0.0.0') { $relayAddress=[System.Net.IPAddress]::Parse([string]$Candidate.ip) }
+        $relayPort=([int]$portBytes[0] * 256) + [int]$portBytes[1]
+        if ($relayPort -le 0) { throw 'Invalid UDP relay port.' }
+        $remote=New-Object System.Net.IPEndPoint($relayAddress,$relayPort)
+        $udp=New-Object System.Net.Sockets.UdpClient
+        $udp.Client.ReceiveTimeout=2500
+        $id=Get-Random -Minimum 1 -Maximum 65535
+        $hi=[byte](($id -shr 8) -band 255); $lo=[byte]($id -band 255)
+        $dns=New-Object 'System.Collections.Generic.List[byte]'
+        foreach($b in @($hi,$lo,1,0,0,1,0,0,0,0,0,0)) { $dns.Add([byte]$b) }
+        foreach($part in 'example.com'.Split('.')) {
+            $labelBytes=[System.Text.Encoding]::ASCII.GetBytes($part)
+            $dns.Add([byte]$labelBytes.Length)
+            foreach($b in $labelBytes) { $dns.Add([byte]$b) }
+        }
+        foreach($b in @(0,0,1,0,1)) { $dns.Add([byte]$b) }
+        $packet=New-Object byte[] (10 + $dns.Count)
+        $packet[0]=0; $packet[1]=0; $packet[2]=0; $packet[3]=1
+        $packet[4]=1; $packet[5]=1; $packet[6]=1; $packet[7]=1; $packet[8]=0; $packet[9]=53
+        $dnsArray = $dns.ToArray(); [Array]::Copy($dnsArray,0,$packet,10,$dnsArray.Length)
+        [void]$udp.Send($packet,$packet.Length,$remote)
+        $reply=$udp.Receive([ref]$remote)
+        if ($reply.Length -lt 22 -or $reply[0] -ne 0 -or $reply[1] -ne 0 -or $reply[2] -ne 0) { throw 'No valid UDP DNS response.' }
+        if ($reply[10] -ne $hi -or $reply[11] -ne $lo) { throw 'DNS response mismatch.' }
+        return $true
+    } catch { return $false }
+    finally { if ($udp) { $udp.Dispose() }; if ($tcp) { $tcp.Close() } }
+}
+
+function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs=1200) {
+    # Fast preflight: reject dead/closed public proxy ports before starting curl.
+    $client = New-Object System.Net.Sockets.TcpClient
+    $async = $null
+    try {
+        $async = $client.BeginConnect($HostName, $Port, $null, $null)
+        if (-not $async.AsyncWaitHandle.WaitOne($TimeoutMs, $false)) { return $false }
+        $client.EndConnect($async)
+        return $true
+    } catch {
+        return $false
+    } finally {
+        if ($async -and $async.AsyncWaitHandle) {
+            try { $async.AsyncWaitHandle.Close() } catch {}
+        }
+        try { $client.Close() } catch {}
+    }
+}
+
+function Invoke-CurlProxyProbe($CurlPath,[string]$ProxyUrl,[string]$Url,[int]$TimeoutSec=12) {
+    $stderrPath = [System.IO.Path]::GetTempFileName()
+    try {
+        $writeFormat = 'code=%{http_code};speed=%{speed_download};size=%{size_download};connect=%{time_connect}'
+        $curlArgs = @('--silent','--show-error','--location','--connect-timeout','4','--max-time',[string]$TimeoutSec,'--proxy',$ProxyUrl,'--output','NUL','--write-out',$writeFormat,$Url)
+        $output = & $CurlPath @curlArgs 2> $stderrPath
+        $exitCode = $LASTEXITCODE
+        $errorText = ''
+        if (Test-Path -LiteralPath $stderrPath) {
+            try { $stderrContent = [System.IO.File]::ReadAllText($stderrPath) } catch { $stderrContent = '' }
+            if ($null -ne $stderrContent) { $errorText = ([string]$stderrContent).Trim() }
+        }
+        $outputText = ''
+        if ($null -ne $output) { $outputText = (@($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine) }
+        $raw = ([string]$outputText).Trim()
+        $match = [regex]::Match($raw,'code=(\d+);speed=([0-9]+(?:\.[0-9]+)?);size=([0-9]+(?:\.[0-9]+)?);connect=([0-9]+(?:\.[0-9]+)?)')
+        if (-not $match.Success) {
+            return [pscustomobject]@{ ExitCode=[int]$exitCode; HttpCode=0; Bps=0.0; Bytes=0.0; Connect=0.0; Error=$errorText; Parsed=$false }
+        }
+        return [pscustomobject]@{
+            ExitCode=[int]$exitCode
+            HttpCode=[int]$match.Groups[1].Value
+            Bps=[double]::Parse($match.Groups[2].Value,[Globalization.CultureInfo]::InvariantCulture)
+            Bytes=[double]::Parse($match.Groups[3].Value,[Globalization.CultureInfo]::InvariantCulture)
+            Connect=[double]::Parse($match.Groups[4].Value,[Globalization.CultureInfo]::InvariantCulture)
+            Error=$errorText
+            Parsed=$true
+        }
+    } finally {
+        try { Remove-Item -LiteralPath $stderrPath -Force -ErrorAction SilentlyContinue } catch {}
+    }
+}
+
+function Test-YouTubeAccess($Candidate) {
+    # Verify that this exact proxy can resolve and establish HTTPS to YouTube.
+    # socks5h delegates DNS resolution to the proxy rather than the local network.
+    $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+    if (-not $curl) { return [pscustomobject]@{ Works=$false; Detail='curl.exe not found' } }
+    $proxyUrl = "socks5h://$($Candidate.IP):$($Candidate.Port)"
+    $targets = @(
+        'https://www.youtube.com/generate_204',
+        'https://www.youtube.com/robots.txt'
+    )
+    $details = New-Object System.Collections.ArrayList
+    foreach ($url in $targets) {
+        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 7
+        if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 400) {
+            return [pscustomobject]@{ Works=$true; Detail="HTTP $($probe.HttpCode) from $url" }
+        }
+        $detail = if ($probe.Error) { $probe.Error } elseif ($probe.Parsed) { "HTTP $($probe.HttpCode)" } else { "curl exit $($probe.ExitCode)" }
+        [void]$details.Add("$url : $detail")
+    }
+    return [pscustomobject]@{ Works=$false; Detail=(@($details.ToArray()) -join ' | ') }
+}
+
+function Test-ProxySpeed($Candidate) {
+    $script:LastError = $null
+    if (-not (Test-TcpPort ([string]$Candidate.ip) ([int]$Candidate.port) 1800)) {
+        $script:LastError = 'پورت TCP پروکسی از این شبکه قابل دسترسی نیست؛ سرور خاموش، بسته یا توسط شبکه مسدود است.'
+        return $null
+    }
+    $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
+    if (-not $curl) { $script:LastError = 'curl.exe پیدا نشد.'; return $null }
+    $proxyUrl = "socks5h://$($Candidate.ip):$($Candidate.port)"
+
+    # Try several independent download targets. A blocked speed-test host must not
+    # cause a functioning SOCKS5 proxy to be reported as dead.
+    $speedTargets = @(
+        [pscustomobject]@{ Name='Cloudflare'; Url='https://speed.cloudflare.com/__down?bytes=1048576'; MinBytes=524288 },
+        [pscustomobject]@{ Name='OVH'; Url='https://proof.ovh.net/files/1Mb.dat'; MinBytes=262144 },
+        [pscustomobject]@{ Name='ThinkBroadband'; Url='https://ipv4.download.thinkbroadband.com/1MB.zip'; MinBytes=262144 }
+    )
+    $diagnostics = New-Object System.Collections.ArrayList
+    foreach ($target in $speedTargets) {
+        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $target.Url 12
+        if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 300 -and $probe.Bytes -ge $target.MinBytes -and $probe.Bps -gt 0) {
+            return [pscustomobject]@{
+                Protocol=$Candidate.protocol; IP=$Candidate.ip; Port=$Candidate.port
+                Country=$Candidate.country_code; Latency=[int]$Candidate.latency_ms
+                Mbps=[math]::Round(($probe.Bps * 8 / 1000000),2); Uptime=$Candidate.uptime_percent
+                DownloadedBytes=[int64]$probe.Bytes; UdpSupported=$null; SpeedMeasured=$true; SpeedSource=$target.Name
+            }
+        }
+        $detail = if ($probe.Error) { $probe.Error } elseif ($probe.Parsed) { "HTTP $($probe.HttpCode), $([math]::Round($probe.Bytes)) bytes" } else { "curl exit $($probe.ExitCode)" }
+        [void]$diagnostics.Add("$($target.Name): $detail")
+    }
+
+    # Connectivity-only fallback. If HTTPS works through the proxy but every
+    # measurement host is blocked, keep the proxy as reachable with unknown speed.
+    $connectTargets = @(
+        'https://api.ipify.org/',
+        'https://www.google.com/generate_204',
+        'https://example.com/'
+    )
+    foreach ($url in $connectTargets) {
+        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 8
+        if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 400) {
+            return [pscustomobject]@{
+                Protocol=$Candidate.protocol; IP=$Candidate.ip; Port=$Candidate.port
+                Country=$Candidate.country_code; Latency=[int]$Candidate.latency_ms
+                Mbps=0.0; Uptime=$Candidate.uptime_percent
+                DownloadedBytes=[int64]$probe.Bytes; UdpSupported=$null; SpeedMeasured=$false; SpeedSource='HTTPS connectivity only'
+            }
+        }
+        $detail = if ($probe.Error) { $probe.Error } elseif ($probe.Parsed) { "HTTP $($probe.HttpCode)" } else { "curl exit $($probe.ExitCode)" }
+        [void]$diagnostics.Add("$url : $detail")
+    }
+
+    $script:LastError = (@($diagnostics.ToArray()) -join ' | ')
+    if (-not $script:LastError) { $script:LastError = 'TCP port responded, but SOCKS5 HTTPS CONNECT could not be verified.' }
+    return $null
+}
+try {
+    Write-ScanState 'Downloading proxy list...' 'Downloading public SOCKS5 list.' @()
+    $all = @()
+    $rows = Get-ProxyList 'socks5'
+    foreach ($r in $rows) {
+        if ($Country -ne 'همه کشورها' -and [string]$r.country_code -ne $Country) { continue }
+        if ([double]$r.latency_ms -gt 1800 -or [double]$r.uptime_percent -lt 35) { continue }
+        $all += [pscustomobject]@{ protocol='socks5'; ip=[string]$r.ip; port=[int]$r.port; country_code=[string]$r.country_code; latency_ms=[int]$r.latency_ms; uptime_percent=[double]$r.uptime_percent }
+    }
+    $candidates = @($all | Sort-Object latency_ms | Select-Object -First 18)
+    if ($candidates.Count -eq 0) { throw 'No suitable public SOCKS5 servers found.' }
+    Write-ScanState "Testing SOCKS5 and HTTPS (0/$($candidates.Count))..." "$($candidates.Count) public SOCKS5 servers selected for TCP/HTTPS checks." @()
+    $successful = New-Object System.Collections.ArrayList
+    $i = 0
+    foreach ($c in $candidates) {
+        $i++
+        Write-ScanState "Testing proxy $i/$($candidates.Count) — $($c.ip):$($c.port)" "Testing $($c.ip):$($c.port)." @($successful.ToArray())
+        $result = $null
+        try {
+            $result = Test-ProxySpeed $c
+        } catch {
+            $script:LastError = $_.Exception.Message
+            $result = $null
+        }
+        if ($result) {
+            [void]$successful.Add($result)
+            if ($result.SpeedMeasured) {
+                Write-ScanState "دانلود موفق: $($result.Mbps) Mbps" "دانلود از $($result.IP):$($result.Port) موفق بود؛ مقصد $($result.SpeedSource)، سرعت $($result.Mbps) Mbps." @($successful.ToArray())
+            } else {
+                Write-ScanState "پروکسی پاسخ داد؛ سرعت نامشخص" "تونل HTTPS از $($result.IP):$($result.Port) برقرار شد، اما مقصدهای سنجش سرعت در دسترس نبودند." @($successful.ToArray())
+            }
+        } else {
+            Write-ScanState "Skipped unreachable/failed server: $($c.ip):$($c.port)" "سرور $($c.ip):$($c.port) قابل استفاده تشخیص داده نشد: $script:LastError" @($successful.ToArray())
+        }
+    }
+    if ($successful.Count -eq 0) { throw 'هیچ‌یک از سرورهای عمومی از این شبکه اتصال SOCKS5 و HTTPS برقرار نکرد. ممکن است پورت‌های خروجی مسدود باشند یا پروکسی‌ها خاموش باشند. جزئیات هر مقصد در گزارش اسکن ثبت شده است؛ یک سرور خصوصی معتبر را هم می‌توانی دستی وارد کنی.' }
+    $ranked = @($successful | Sort-Object @{Expression={ if ($_.SpeedMeasured) { 1 } else { 0 } }; Descending=$true}, @{Expression='Mbps'; Descending=$true}, @{Expression='Latency'; Ascending=$true})
+    $top = @($ranked | Select-Object -First 5)
+
+    # A generic speed-test success does not mean the proxy can reach YouTube.
+    # Probe YouTube through the proxy before selecting it for the user.
+    $youtubeCandidates = New-Object System.Collections.ArrayList
+    $youtubeIndex = 0
+    foreach ($r in $top) {
+        $youtubeIndex++
+        $r | Add-Member -NotePropertyName YouTubeSupported -NotePropertyValue $false -Force
+        Write-ScanState "Testing YouTube $youtubeIndex/$($top.Count) — $($r.IP):$($r.Port)" "آزمایش دسترسی واقعی به YouTube از طریق $($r.IP):$($r.Port)..." @($successful.ToArray())
+        $yt = Test-YouTubeAccess ([pscustomobject]@{ IP=$r.IP; Port=$r.Port })
+        if ($yt.Works) {
+            $r.YouTubeSupported = $true
+            [void]$youtubeCandidates.Add($r)
+            Write-ScanState 'YouTube test succeeded.' "دسترسی YouTube از طریق $($r.IP):$($r.Port) تأیید شد: $($yt.Detail)" @($successful.ToArray())
+        } else {
+            Write-ScanState 'YouTube unavailable through this proxy.' "این پروکسی به YouTube دسترسی نداد: $($r.IP):$($r.Port) | $($yt.Detail)" @($successful.ToArray())
+        }
+    }
+
+    if ($youtubeCandidates.Count -eq 0) {
+        $finalResults = @($successful.ToArray())
+        $message = 'هیچ‌یک از ۵ سرور برتر نتوانست به YouTube وصل شود. سرورها ممکن است خاموش نباشند، اما دسترسی به YouTube را نمی‌دهند؛ اتصال سراسری برای YouTube با آن‌ها انتخاب نشد. سرور خصوصی یا پروکسی دیگری لازم است.'
+        Write-ScanState 'No YouTube-capable proxy found.' $message $finalResults $true $message $null
+        exit 0
+    }
+
+    $udpBest = $null; $udpIndex = 0
+    $udpCandidates = @($youtubeCandidates.ToArray() | Select-Object -First 3)
+    foreach ($r in $udpCandidates) {
+        $udpIndex++
+        Write-ScanState "Checking UDP $udpIndex/$($udpCandidates.Count) — $($r.IP):$($r.Port)" "Checking UDP support for YouTube-compatible proxy $($r.IP):$($r.Port)." @($successful.ToArray())
+        $probe = [pscustomobject]@{ ip=$r.IP; port=$r.Port }
+        $r.UdpSupported = [bool](Test-Socks5Udp $probe)
+        if ($r.UdpSupported) {
+            Write-ScanState 'UDP test succeeded.' "UDP test succeeded for $($r.IP):$($r.Port)." @($successful.ToArray())
+            if (-not $udpBest -or $r.Mbps -gt $udpBest.Mbps) { $udpBest = $r }
+        } else {
+            Write-ScanState 'UDP not confirmed.' "TCP works on $($r.IP):$($r.Port), but UDP was not confirmed." @($successful.ToArray())
+        }
+    }
+    $best = if ($udpBest) { $udpBest } else { $youtubeCandidates.ToArray() | Sort-Object @{Expression={ if ($_.SpeedMeasured) { 1 } else { 0 } }; Descending=$true}, @{Expression='Mbps'; Descending=$true}, @{Expression='Latency'; Ascending=$true} | Select-Object -First 1 }
+    $bestData = [pscustomobject]@{ type=$best.Protocol; host=$best.IP; port=$best.Port; country=$best.Country; speed=$best.Mbps; speed_measured=[bool]$best.SpeedMeasured; speed_source=[string]$best.SpeedSource; udp_supported=[bool]$best.UdpSupported; youtube_supported=$true }
+    $finalResults = @($successful.ToArray())
+    Write-ScanState $(if ($best.SpeedMeasured) { "Selected YouTube-capable proxy $($best.IP):$($best.Port) — $($best.Mbps) Mbps" } else { "Selected YouTube-capable proxy $($best.IP):$($best.Port) — speed unknown" }) $(if ($best.SpeedMeasured) { "پروکسی سازگار با YouTube انتخاب شد: $($best.IP):$($best.Port) | $($best.Mbps) Mbps." } else { "پروکسی به YouTube وصل شد، اما سرعت دانلود آن قابل‌اندازه‌گیری نبود." }) $finalResults $true $null $bestData
+
+} catch {
+    Write-ScanState 'Scan completed with error.' $_.Exception.Message @() $true $_.Exception.Message $null
+}

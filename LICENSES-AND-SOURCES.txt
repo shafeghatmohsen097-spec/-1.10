@@ -1,0 +1,16 @@
+Third-party components and sources
+==================================
+
+sing-box
+Project: https://github.com/SagerNet/sing-box
+Release used by this launcher: v1.14.7
+License: see the official repository and release package.
+Download URL (x64):
+https://github.com/SagerNet/sing-box/releases/download/v1.14.7/sing-box-1.14.7-windows-amd64.zip
+
+Proxy list
+Project: https://github.com/ProxyScrape/free-proxy-list
+Public proxy data; availability, safety, country and speed may change.
+
+WireGuard for Windows
+Official installation: https://www.wireguard.com/install/

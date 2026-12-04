@@ -1,0 +1,9 @@
+Rahgozar Windows 1.0.9 — TUN site compatibility
+
+- Added a default-on compatibility option that rejects UDP destination port 443 (QUIC) at the sing-box route layer. Browsers can retry affected sites over HTTPS/TCP when the SOCKS5 server only relays TCP.
+- Added a UI checkbox to disable this fallback when the selected server fully supports UDP and the user needs QUIC.
+- Reduced TUN MTU from 1400 to 1280 to lower the risk of path MTU/fragmentation problems on restrictive paths.
+- Added connection log messages describing the selected compatibility behavior.
+- Kept DNS-over-HTTPS routed through the selected proxy and prefer_ipv4 DNS strategy.
+
+Note: This cannot repair an offline/overloaded proxy, a destination blocked by the proxy provider, or an IP reputation/geo restriction. Real network validation is still required on the user's PC.

@@ -1,0 +1,10 @@
+﻿Rahgozar Windows 1.0.4
+
+- Moved proxy-list download, TCP speed tests and UDP probes into a separate hidden Windows PowerShell process.
+- The WinForms interface now polls a small status file every 300 ms and remains responsive during scans.
+- Added background scan progress and result updates.
+- Closing the app stops an active scan worker.
+- Previous TCP/UDP test behavior and scroll fix are retained.
+
+Note: connection bootstrap (first-time sing-box download) still runs from the connection action and may take time, but scanning no longer blocks the UI.
+- Moved sing-box bootstrap/download, config validation, tunnel launch and startup wait into a separate hidden connection worker process.

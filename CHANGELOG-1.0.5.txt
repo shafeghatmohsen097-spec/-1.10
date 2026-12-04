@@ -1,0 +1,10 @@
+﻿Rahgozar Windows 1.0.5
+
+- Added a quick TCP-port preflight before the 1 MiB curl download test.
+- Public proxy IPs whose TCP port is closed, filtered or unreachable are skipped quickly.
+- A failed proxy candidate no longer interrupts testing of the remaining candidates.
+- Expanded the candidate shortlist from 8 to 12 (when the public list has enough qualifying entries).
+- Reduced curl's connect timeout to 3 seconds after the TCP preflight and retained a 12-second overall test cap.
+- Improved Persian diagnostics so an unreachable proxy is distinguished from a failed speed-test endpoint.
+
+A curl error 7 means the computer could not establish the TCP connection to that proxy endpoint. This is not a speed measurement and cannot be repaired by the client when the public server is offline or filtering connections.
