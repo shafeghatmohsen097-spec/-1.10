@@ -1,5 +1,6 @@
 ﻿param(
     [Parameter(Mandatory=$true)][string]$Country,
+    [int]$Port=0,
     [Parameter(Mandatory=$true)][string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
@@ -241,12 +242,16 @@ try {
     $all = @()
     $rows = Get-ProxyList 'socks5'
     foreach ($r in $rows) {
+        if ($Port -gt 0 -and [int]$r.port -ne $Port) { continue }
         if ($Country -ne 'همه کشورها' -and [string]$r.country_code -ne $Country) { continue }
         if ([double]$r.latency_ms -gt 1800 -or [double]$r.uptime_percent -lt 35) { continue }
         $all += [pscustomobject]@{ protocol='socks5'; ip=[string]$r.ip; port=[int]$r.port; country_code=[string]$r.country_code; latency_ms=[int]$r.latency_ms; uptime_percent=[double]$r.uptime_percent }
     }
     $candidates = @($all | Sort-Object latency_ms | Select-Object -First 18)
-    if ($candidates.Count -eq 0) { throw 'No suitable public SOCKS5 servers found.' }
+    if ($candidates.Count -eq 0) {
+        if ($Port -gt 0) { throw "در فهرست عمومی فعلی هیچ سرور SOCKS5 با پورت $Port پیدا نشد. پورت دیگری را امتحان کن." }
+        throw 'No suitable public SOCKS5 servers found.'
+    }
     Write-ScanState "Testing SOCKS5 and HTTPS (0/$($candidates.Count))..." "$($candidates.Count) public SOCKS5 servers selected for TCP/HTTPS checks." @()
     $successful = New-Object System.Collections.ArrayList
     $i = 0
