@@ -125,11 +125,11 @@ function Test-TcpPort([string]$HostName, [int]$Port, [int]$TimeoutMs=1200) {
     }
 }
 
-function Invoke-CurlProxyProbe($CurlPath,[string]$ProxyUrl,[string]$Url,[int]$TimeoutSec=12) {
+function Invoke-CurlProxyProbe($CurlPath,[string]$ProxyUrl,[string]$Url,[int]$TimeoutSec=7) {
     $stderrPath = [System.IO.Path]::GetTempFileName()
     try {
         $writeFormat = 'code=%{http_code};speed=%{speed_download};size=%{size_download};connect=%{time_connect}'
-        $curlArgs = @('--silent','--show-error','--location','--connect-timeout','4','--max-time',[string]$TimeoutSec,'--proxy',$ProxyUrl,'--output','NUL','--write-out',$writeFormat,$Url)
+        $curlArgs = @('--silent','--show-error','--location','--connect-timeout','2','--max-time',[string]$TimeoutSec,'--proxy',$ProxyUrl,'--output','NUL','--write-out',$writeFormat,$Url)
         $output = & $CurlPath @curlArgs 2> $stderrPath
         $exitCode = $LASTEXITCODE
         $errorText = ''
@@ -170,7 +170,7 @@ function Test-YouTubeAccess($Candidate) {
     )
     $details = New-Object System.Collections.ArrayList
     foreach ($url in $targets) {
-        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 7
+        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 4
         if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 400) {
             return [pscustomobject]@{ Works=$true; Detail="HTTP $($probe.HttpCode) from $url" }
         }
@@ -199,7 +199,7 @@ function Test-ProxySpeed($Candidate) {
     )
     $diagnostics = New-Object System.Collections.ArrayList
     foreach ($target in $speedTargets) {
-        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $target.Url 12
+        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $target.Url 7
         if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 300 -and $probe.Bytes -ge $target.MinBytes -and $probe.Bps -gt 0) {
             return [pscustomobject]@{
                 Protocol=$Candidate.protocol; IP=$Candidate.ip; Port=$Candidate.port
@@ -220,7 +220,7 @@ function Test-ProxySpeed($Candidate) {
         'https://example.com/'
     )
     foreach ($url in $connectTargets) {
-        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 8
+        $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 5
         if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 400) {
             return [pscustomobject]@{
                 Protocol=$Candidate.protocol; IP=$Candidate.ip; Port=$Candidate.port
@@ -237,6 +237,51 @@ function Test-ProxySpeed($Candidate) {
     if (-not $script:LastError) { $script:LastError = 'TCP port responded, but SOCKS5 HTTPS CONNECT could not be verified.' }
     return $null
 }
+
+function Get-ParallelTcpPreflight($Candidates, [int]$ThrottleLimit=12, [int]$TimeoutMs=1200) {
+    # Parallel TCP-only screening; HTTPS and YouTube checks remain per-proxy and authoritative.
+    $pool = [RunspaceFactory]::CreateRunspacePool(1, $ThrottleLimit)
+    $pool.Open()
+    $pending = New-Object System.Collections.ArrayList
+    $reachable = @{}
+    try {
+        foreach ($candidate in $Candidates) {
+            $ps = [PowerShell]::Create()
+            $ps.RunspacePool = $pool
+            $scriptBlock = {
+                param([string]$HostName, [int]$Port, [int]$WaitMs)
+                $client = New-Object System.Net.Sockets.TcpClient
+                $async = $null
+                try {
+                    $async = $client.BeginConnect($HostName, $Port, $null, $null)
+                    if (-not $async.AsyncWaitHandle.WaitOne($WaitMs, $false)) { return $false }
+                    $client.EndConnect($async)
+                    return $true
+                } catch { return $false }
+                finally {
+                    if ($async -and $async.AsyncWaitHandle) { try { $async.AsyncWaitHandle.Close() } catch {} }
+                    try { $client.Close() } catch {}
+                }
+            }
+            [void]$ps.AddScript($scriptBlock).AddArgument([string]$candidate.ip).AddArgument([int]$candidate.port).AddArgument($TimeoutMs)
+            $handle = $ps.BeginInvoke()
+            [void]$pending.Add([pscustomobject]@{ Key=("$($candidate.ip):$($candidate.port)"); PowerShell=$ps; Handle=$handle })
+        }
+        foreach ($item in $pending) {
+            try { $reachable[$item.Key] = [bool]$item.PowerShell.EndInvoke($item.Handle)[0] }
+            catch { $reachable[$item.Key] = $false }
+            finally { $item.PowerShell.Dispose() }
+        }
+    } finally {
+        foreach ($item in $pending) {
+            if ($item.PowerShell) { try { $item.PowerShell.Dispose() } catch {} }
+        }
+        $pool.Close()
+        $pool.Dispose()
+    }
+    return @($Candidates | Where-Object { $reachable["$($_.ip):$($_.port)"] })
+}
+
 try {
     Write-ScanState 'Downloading proxy list...' 'Downloading public SOCKS5 list.' @()
     $all = @()
@@ -252,7 +297,12 @@ try {
         if ($Port -gt 0) { throw "در فهرست عمومی فعلی هیچ سرور SOCKS5 با پورت $Port پیدا نشد. پورت دیگری را امتحان کن." }
         throw 'No suitable public SOCKS5 servers found.'
     }
-    Write-ScanState "Testing SOCKS5 and HTTPS (0/$($candidates.Count))..." "$($candidates.Count) public SOCKS5 servers selected for TCP/HTTPS checks." @()
+    Write-ScanState "Fast TCP preflight (0/$($candidates.Count))..." "Checking up to $($candidates.Count) proxy ports concurrently before HTTPS tests." @()
+    $beforePreflight = $candidates.Count
+    $candidates = @(Get-ParallelTcpPreflight $candidates 12 1200)
+    $removed = $beforePreflight - $candidates.Count
+    if ($candidates.Count -eq 0) { throw 'هیچ‌یک از پورت‌های پروکسی در بررسی سریع TCP پاسخ نداد.' }
+    Write-ScanState "Testing HTTPS (0/$($candidates.Count))..." "$($candidates.Count) TCP-responsive servers remain; $removed unreachable servers were skipped." @()
     $successful = New-Object System.Collections.ArrayList
     $i = 0
     foreach ($c in $candidates) {
