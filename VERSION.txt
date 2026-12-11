@@ -1,2 +1,2 @@
-Rahgozar Windows 1.1.2
-Manual SOCKS5 IP + port entry with HTTPS validation
+Rahgozar Windows 1.1.3
+HProxy live SOCKS5 feed with ProxyScrape fallback
