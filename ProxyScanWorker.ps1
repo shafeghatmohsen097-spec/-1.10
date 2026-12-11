@@ -263,7 +263,7 @@ function Get-ParallelTcpPreflight($Candidates, [int]$ThrottleLimit=12, [int]$Tim
                     try { $client.Close() } catch {}
                 }
             }
-            [void]$ps.AddScript($scriptBlock).AddArgument([string]$candidate.ip).AddArgument([int]$candidate.port).AddArgument($TimeoutMs)
+            [void]$ps.AddScript($scriptBlock.ToString()).AddArgument([string]$candidate.ip).AddArgument([int]$candidate.port).AddArgument($TimeoutMs)
             $handle = $ps.BeginInvoke()
             [void]$pending.Add([pscustomobject]@{ Key=("$($candidate.ip):$($candidate.port)"); PowerShell=$ps; Handle=$handle })
         }
