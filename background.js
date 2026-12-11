@@ -48,9 +48,9 @@ const SPEED_DOWN = 'https://speed.cloudflare.com/__down?bytes=2000000';
 const SPEED_UP = 'https://speed.cloudflare.com/__up';
 const MAX_CANDIDATES = 30;
 const MAX_TESTS = 8;
-const PROBE_TIMEOUT = 5000;
-const SPEED_SAMPLE_BYTES = 1024 * 1024;
-const SPEED_SAMPLE_TIMEOUT = 5000;
+const PROBE_TIMEOUT = 3500;
+const SPEED_SAMPLE_BYTES = 512 * 1024;
+const SPEED_SAMPLE_TIMEOUT = 3000;
 const FEED_TIMEOUT = 5000;
 const FEED_CACHE_TTL = 10 * 60 * 1000;
 const FAILED_TTL = 30 * 60 * 1000;
@@ -452,7 +452,7 @@ async function timedFetch(url, timeoutMs = PROBE_TIMEOUT, method = 'GET', body =
   }
 }
 async function getBaselineIp() {
-  const result = await timedFetch(PROBES.ip, 5000);
+  const result = await timedFetch(PROBES.ip, 3000);
   return result.ok ? result.ip : '';
 }
 async function quickThroughputProbe() {
@@ -517,10 +517,10 @@ async function testCandidate(candidate, baselineIp = '') {
   await new Promise(resolve => setTimeout(resolve, 350));
   // Probe actual HTTPS destinations and an IP endpoint through the candidate.
   const [sora2, youtube, qwen, ip] = await Promise.all([
-    timedFetch(PROBES.sora2, 6000),
-    timedFetch(PROBES.youtube, 5500),
-    timedFetch(PROBES.qwen, 5500),
-    timedFetch(PROBES.ip, 6500)
+    timedFetch(PROBES.sora2, 3500),
+    timedFetch(PROBES.youtube, 3500),
+    timedFetch(PROBES.qwen, 3500),
+    timedFetch(PROBES.ip, 4000)
   ]);
   const soraReachable = sora2.status > 0 && sora2.status !== 407;
   const youtubeReachable = youtube.status > 0 && youtube.status !== 407;
