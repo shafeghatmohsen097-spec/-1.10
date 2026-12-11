@@ -1,0 +1,7 @@
+Rahgozar Windows 1.1.3
+
+- Add HProxy live SOCKS5 feed with latency and uptime metadata.
+- Keep ProxyScrape as a secondary feed when HProxy is unavailable.
+- Deduplicate candidates across feeds.
+- Continue local TCP, HTTPS, download-speed and YouTube validation before selecting a proxy.
+- No API key or account required.

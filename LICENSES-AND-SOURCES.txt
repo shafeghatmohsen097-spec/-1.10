@@ -14,3 +14,9 @@ Public proxy data; availability, safety, country and speed may change.
 
 WireGuard for Windows
 Official installation: https://www.wireguard.com/install/
+
+HProxy live proxy feed
+Project: https://github.com/hproxy-com/free-proxy-list
+API: https://hproxy.com/api/proxy-list?format=json&protocol=socks5
+Free live SOCKS5 candidates with latency and uptime metadata; no account or API key.
+Every downloaded candidate is independently checked by Rahgozar before selection.
