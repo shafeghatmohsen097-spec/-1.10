@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>راه‌گذر ۵٫۳</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="app">
+    <header class="top">
+      <div class="brand-mark">R</div>
+      <div class="brand-copy"><h1>راه‌گذر</h1><p>پروکسی مرورگر و کنترل VPN ویندوز · نسخه ۵٫۳ · انتخاب سریع‌ترین سرور</p></div>
+      <span id="statusDot" class="status-dot"></span>
+    </header>
+
+    <section class="status-card" aria-live="polite">
+      <div class="status-line"><strong id="statusLabel">در حال بررسی…</strong><span id="statusBadge" class="badge">آماده</span></div>
+      <p id="statusSub" class="status-sub">یک سرور انتخاب کن یا پروکسی عمومی را آزمایش کن.</p>
+      <div class="progress-track" id="progressTrack" hidden><span id="progressBar"></span></div>
+      <p id="progressText" class="progress-text" hidden></p>
+    </section>
+
+    <section class="server-card">
+      <div class="section-heading"><span>سرور فعال</span><span id="sourceTag" class="source-tag">—</span></div>
+      <div id="serverAddress" class="server-address">هنوز سروری انتخاب نشده</div>
+      <div class="metrics">
+        <div class="metric"><span>تأخیر</span><strong id="latencyValue">—</strong></div>
+        <div class="metric"><span>YouTube</span><strong id="youtubeValue">—</strong></div>
+        <div class="metric"><span>Qwen</span><strong id="qwenValue">—</strong></div>
+        <div class="metric"><span>Sora2.run</span><strong id="soraValue">—</strong></div>
+      </div>
+      <p id="serverCountry" class="server-meta"></p>
+      <p id="serverSpeed" class="server-meta"></p>
+      <p id="exitIp" class="exit-ip"></p>
+    </section>
+
+    <section class="country-row">
+      <label for="countryFilter">کشور سرور عمومی</label>
+      <select id="countryFilter">
+        <option value="">همه کشورها</option><option value="DE">آلمان</option><option value="NL">هلند</option><option value="US">آمریکا</option><option value="GB">بریتانیا</option><option value="TR">ترکیه</option><option value="FR">فرانسه</option><option value="CA">کانادا</option><option value="SE">سوئد</option><option value="FI">فنلاند</option><option value="JP">ژاپن</option><option value="SG">سنگاپور</option><option value="AE">امارات</option><option value="AZ">جمهوری آذربایجان</option><option value="IN">هند</option><option value="BR">برزیل</option><option value="MX">مکزیک</option><option value="RU">روسیه</option>
+      </select>
+    </section>
+    <button id="autoConnectBtn" class="primary"><span class="button-title">پیدا کردن و اتصال به سرور عمومی</span><span class="button-subtitle">مقایسهٔ سرعت دانلود ۶ سرور و انتخاب سریع‌ترین</span></button>
+    <div class="actions"><button id="speedTestBtn" class="secondary">تست سرعت</button><button id="disconnectBtn" class="danger" disabled>قطع اتصال</button></div>
+
+    <section class="speed-card">
+      <div class="section-heading"><span>سرعت مسیر فعلی</span><span class="source-tag">Cloudflare</span></div>
+      <div class="speed-grid"><div class="speed-item"><span>دانلود</span><strong id="downloadSpeed">—</strong><small>Mbps</small></div><div class="speed-item"><span>آپلود</span><strong id="uploadSpeed">—</strong><small>Mbps</small></div><div class="speed-item"><span>پینگ</span><strong id="pingSpeed">—</strong><small>ms</small></div></div>
+      <p class="hint">تست سرعت حجم اینترنت مصرف می‌کند و فقط وضعیت همان لحظه را نشان می‌دهد.</p>
+    </section>
+
+    <section class="settings-card">
+      <h2>پروفایل سرور و حساب اتصال</h2>
+      <label for="profileSelect">پروفایل‌های ذخیره‌شده روی همین مرورگر</label>
+      <div class="inline-row"><select id="profileSelect"><option value="">انتخاب پروفایل</option></select><button id="loadProfileBtn" class="tiny">بارگذاری</button><button id="deleteProfileBtn" class="tiny delete">حذف</button></div>
+      <label for="profileName">نام پروفایل</label><input id="profileName" type="text" placeholder="مثلاً سرور اختصاصی من" maxlength="40">
+      <label for="proxyType">نوع سرور</label><select id="proxyType"><option value="http">HTTP Proxy</option><option value="https">HTTPS Proxy</option><option value="socks5">SOCKS5 بدون رمز (یا پل محلی)</option><option value="socks4">SOCKS4</option></select>
+      <div class="two-col"><div><label for="host">آدرس سرور</label><input id="host" type="text" placeholder="proxy.example.com" autocomplete="off" spellcheck="false"></div><div><label for="port">پورت</label><input id="port" type="number" min="1" max="65535" placeholder="1080" inputmode="numeric"></div></div>
+      <label for="username">نام کاربری (در صورت نیاز)</label><input id="username" type="text" autocomplete="off" placeholder="نام کاربری پروکسی">
+      <label for="password">رمز عبور (در صورت نیاز)</label><input id="password" type="password" autocomplete="new-password" placeholder="رمز پروکسی">
+      <label class="check-row"><input id="savePassword" type="checkbox"><span>رمز را داخل پروفایل محلی ذخیره کن (به‌صورت متن قابل‌خواندن)</span></label>
+      <div class="actions"><button id="connectManualBtn" class="secondary">اتصال به این سرور</button><button id="saveProfileBtn" class="save-btn">ذخیره پروفایل</button></div>
+      <p class="hint">احراز هویت HTTP/HTTPS در نشست مرورگر پشتیبانی می‌شود. برای SOCKS5 دارای نام کاربری/رمز از برنامهٔ همراه ویندوز استفاده کن.</p>
+    </section>
+
+    <section class="bridge-card">
+      <div class="section-heading"><span>برنامهٔ همراه ویندوز</span><span class="source-tag">127.0.0.1</span></div>
+      <p class="hint">پل محلی می‌تواند SOCKS5 دارای نام کاربری/رمز را به HTTP Proxy مرورگر تبدیل کند؛ برنامه باید روی همین کامپیوتر اجرا باشد.</p>
+      <div class="actions"><button id="openBridgeBtn" class="secondary">باز کردن پنل همراه</button><button id="connectBridgeBtn" class="primary small-primary">اتصال از طریق پل</button></div>
+      <p id="bridgeStatus" class="hint"></p>
+    </section>
+
+    <section class="settings-card">
+      <h2>حریم خصوصی و اتصال خودکار</h2>
+      <label class="toggle-row"><span><b>محافظت WebRTC</b><small>مسیر UDP مستقیم WebRTC را محدود می‌کند؛ تضمین نشت صفر نیست.</small></span><input id="privacyProtection" type="checkbox" checked></label>
+      <label class="toggle-row"><span><b>خاموش‌کردن پیش‌واکشی DNS</b><small>ممکن است شروع بارگذاری سایت‌ها را کمی کند کند؛ برای سرعت بیشتر خاموش بماند.</small></span><input id="disableDnsPrefetch" type="checkbox"></label>
+      <label class="toggle-row"><span><b>اتصال خودکار به سرور اختصاصی با شروع مرورگر</b><small>به پل محلی SOCKS5 وصل می‌شود؛ برنامهٔ همراه باید با ویندوز اجرا شده باشد.</small></span><input id="autoBridgeStartup" type="checkbox"></label>
+      <label class="toggle-row"><span><b>اتصال خودکار به پروکسی عمومی با شروع مرورگر</b><small>اگر پل اختصاصی انتخاب نشده باشد، سرور عمومی را آزمایش می‌کند.</small></span><input id="autoStartup" type="checkbox"></label>
+      <label class="toggle-row"><span><b>تعویض خودکار سرور خراب</b><small>در خطای پروکسی یا بررسی سلامت ناموفق، سرور جایگزین را امتحان می‌کند.</small></span><input id="autoFailover" type="checkbox" checked></label>
+      <label class="toggle-row"><span><b>حالت محدودسازی اتصال مستقیم</b><small>تنظیم PAC بدون DIRECT؛ جایگزین kill switch فایروال ویندوز نیست.</small></span><input id="killSwitch" type="checkbox"></label>
+      <button id="savePrefsBtn" class="save-btn full">ذخیره تنظیمات</button>
+    </section>
+
+    <section class="bridge-card" id="wireguardCard">
+      <div class="section-heading"><span>VPN سیستمی ویندوز · WireGuard</span><span class="source-tag">سیستمی</span></div>
+      <p class="hint">فایل .conf سرور WireGuard خودت را وارد کن. هنگام روشن‌کردن، ویندوز پنجرهٔ تأیید مدیر (UAC) را نمایش می‌دهد؛ افزونه قبل از آن پروکسی جداگانهٔ مرورگر را می‌بندد تا دو تونل روی هم قرار نگیرند.</p>
+      <input id="wgConfigFile" type="file" accept=".conf,.txt" aria-label="فایل پیکربندی WireGuard">
+      <div class="actions"><button id="wgImportBtn" class="secondary">واردکردن فایل VPN</button><button id="wgRefreshBtn" class="secondary">بررسی وضعیت</button></div>
+      <div class="actions"><button id="wgStartBtn" class="primary small-primary">روشن‌کردن VPN</button><button id="wgStopBtn" class="danger">قطع VPN</button></div>
+      <p id="wgStatus" class="hint" aria-live="polite">وضعیت WireGuard هنوز بررسی نشده است.</p>
+      <p class="hint warning">با AllowedIPs = 0.0.0.0/0 ترافیک IPv4 ویندوز از تونل عبور می‌کند. WireGuard for Windows در پیکربندی تک‌Peer با مسیر /0 فایروال قطع اضطراری خودش را فعال می‌کند؛ IPv6 در سرور نمونهٔ این بسته تونل نشده و ممکن است مسدود بماند. فایل .conf حاوی کلید خصوصی است؛ آن را محرمانه نگه دار.</p>
+    </section>
+
+    <details class="manual mtproto"><summary>اتصال پروکسی تلگرام (MTProto)</summary>
+      <label for="mtprotoLink">لینک tg://proxy یا t.me/proxy</label><textarea id="mtprotoLink" rows="2" placeholder="tg://proxy?server=...&port=443&secret=..."></textarea>
+      <div class="actions"><button id="parseMtprotoBtn" class="secondary">بررسی لینک</button><button id="applyMtprotoBtn" class="manual-connect">بازکردن در تلگرام</button></div>
+      <p id="mtprotoResult" class="hint" aria-live="polite"></p>
+      <p class="hint warning">MTProto فقط پروکسی تلگرام است و برای YouTube/Qwen کار نمی‌کند. برای وب از پروکسی HTTP/SOCKS5 یا VPN WireGuard استفاده کن.</p>
+    </details>
+
+    <section class="limits-card"><h2>محدودیت‌های فنی</h2>
+      <p><b>VPN اختصاصی:</b> کنترل تونل WireGuard ویندوز به افزونه وصل است؛ برای استفاده باید VPS خودت را با server-kit راه‌اندازی کنی و فایل کلاینت را وارد کنی. بسته سرور یا کلید آماده ندارد.</p>
+      <p><b>DNS و WebRTC:</b> در حالت پروکسی، افزونه محدودسازی‌های خود مرورگر را اعمال می‌کند. در WireGuard، DNS تعریف‌شده در فایل VPN استفاده می‌شود و فایروال داخلی WireGuard Windows با مسیر /0، ترافیک خارج تونل را مسدود می‌کند؛ فایل نمونه این بسته IPv4 است.</p>
+      <p><b>حساب‌ها:</b> پروفایل‌ها فقط روی همین مرورگر ذخیره می‌شوند؛ سامانهٔ حساب ابری/اشتراک کاربری بدون سرور backend ارائه نشده است.</p>
+    </section>
+
+    <div class="actions"><button id="testSoraBtn" class="secondary">آزمایش تونل Sora2.run</button><button id="soraBtn" class="qwen">باز کردن Sora2.run</button></div>
+    <div class="site-actions"><button id="youtubeBtn" class="youtube">باز کردن YouTube</button><button id="qwenBtn" class="qwen">باز کردن Qwen</button></div>
+    <p id="message" class="message" role="status"></p>
+    <div class="security-note">سرورهای عمومی ناشناس‌اند و ممکن است داده‌ها را مشاهده کنند. برای بانک، پرداخت یا اطلاعات حساس از آن‌ها استفاده نکن.</div>
+    <footer><span>Chrome / Edge · ترافیک مرورگر</span><span>Rahgozar 5.3</span></footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

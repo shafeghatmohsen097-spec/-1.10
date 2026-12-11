@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "راه‌گذر | Rahgozar VPN & Proxy",
+  "version": "5.4.0",
+  "minimum_chrome_version": "113",
+  "description": "انتخاب پروکسی پس از بررسی تونل، دسترسی و پایداری اتصال",
+  "permissions": [
+    "proxy",
+    "storage",
+    "alarms",
+    "privacy",
+    "webRequest",
+    "webRequestAuthProvider",
+    "tabs"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1:17891/*",
+    "https://cdn.jsdelivr.net/*",
+    "https://raw.githubusercontent.com/*",
+    "https://speed.cloudflare.com/*",
+    "https://api.ipify.org/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "راه‌گذر",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
