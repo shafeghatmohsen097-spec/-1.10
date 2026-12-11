@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 $script:Sequence = 0
 $script:LastError = $null
+$script:TlsCertificateErrorCount = 0
 
 function Write-ScanState([string]$Status, [string]$Log, [object[]]$Results, [bool]$Done=$false, [string]$ErrorMessage=$null, $Best=$null) {
     $script:Sequence++
@@ -202,9 +203,13 @@ function Invoke-CurlProxyProbe($CurlPath,[string]$ProxyUrl,[string]$Url,[int]$Ti
         $outputText = ''
         if ($null -ne $output) { $outputText = (@($output | ForEach-Object { [string]$_ }) -join [Environment]::NewLine) }
         $raw = ([string]$outputText).Trim()
+        # curl 60 / Schannel SEC_E_UNTRUSTED_ROOT is a certificate trust failure,
+        # not proof that the SOCKS5 endpoint is offline. Never bypass TLS verification.
+        $tlsCertificateError = ([int]$exitCode -eq 60 -or $errorText -match 'SEC_E_UNTRUSTED_ROOT|certificate.*not trusted|SSL certificate problem')
+        if ($tlsCertificateError) { $script:TlsCertificateErrorCount++ }
         $match = [regex]::Match($raw,'code=(\d+);speed=([0-9]+(?:\.[0-9]+)?);size=([0-9]+(?:\.[0-9]+)?);connect=([0-9]+(?:\.[0-9]+)?)')
         if (-not $match.Success) {
-            return [pscustomobject]@{ ExitCode=[int]$exitCode; HttpCode=0; Bps=0.0; Bytes=0.0; Connect=0.0; Error=$errorText; Parsed=$false }
+            return [pscustomobject]@{ ExitCode=[int]$exitCode; HttpCode=0; Bps=0.0; Bytes=0.0; Connect=0.0; Error=$errorText; Parsed=$false; TlsCertificateError=[bool]$tlsCertificateError }
         }
         return [pscustomobject]@{
             ExitCode=[int]$exitCode
@@ -214,6 +219,7 @@ function Invoke-CurlProxyProbe($CurlPath,[string]$ProxyUrl,[string]$Url,[int]$Ti
             Connect=[double]::Parse($match.Groups[4].Value,[Globalization.CultureInfo]::InvariantCulture)
             Error=$errorText
             Parsed=$true
+            TlsCertificateError=[bool]$tlsCertificateError
         }
     } finally {
         try { Remove-Item -LiteralPath $stderrPath -Force -ErrorAction SilentlyContinue } catch {}
@@ -260,8 +266,10 @@ function Test-ProxySpeed($Candidate) {
         [pscustomobject]@{ Name='ThinkBroadband'; Url='https://ipv4.download.thinkbroadband.com/1MB.zip'; MinBytes=262144 }
     )
     $diagnostics = New-Object System.Collections.ArrayList
+    $tlsCertificateErrors = 0
     foreach ($target in $speedTargets) {
         $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $target.Url 7
+        if ($probe.TlsCertificateError) { $tlsCertificateErrors++ }
         if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 300 -and $probe.Bytes -ge $target.MinBytes -and $probe.Bps -gt 0) {
             return [pscustomobject]@{
                 Protocol=$Candidate.protocol; IP=$Candidate.ip; Port=$Candidate.port
@@ -283,6 +291,7 @@ function Test-ProxySpeed($Candidate) {
     )
     foreach ($url in $connectTargets) {
         $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 5
+        if ($probe.TlsCertificateError) { $tlsCertificateErrors++ }
         if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 400) {
             return [pscustomobject]@{
                 Protocol=$Candidate.protocol; IP=$Candidate.ip; Port=$Candidate.port
@@ -295,8 +304,12 @@ function Test-ProxySpeed($Candidate) {
         [void]$diagnostics.Add("$url : $detail")
     }
 
-    $script:LastError = (@($diagnostics.ToArray()) -join ' | ')
-    if (-not $script:LastError) { $script:LastError = 'TCP port responded, but SOCKS5 HTTPS CONNECT could not be verified.' }
+    if ($tlsCertificateErrors -gt 0) {
+        $script:LastError = 'TCP پورت پروکسی پاسخ داد، اما curl خطای اعتبارسنجی گواهی TLS داد (SEC_E_UNTRUSTED_ROOT). پروکسی را مرده اعلام نمی‌کنیم؛ HTTPS تا زمان معتبر شدن زنجیره گواهی قابل تأیید نیست. اعتبارسنجی TLS عمداً غیرفعال نشده است.'
+    } else {
+        $script:LastError = (@($diagnostics.ToArray()) -join ' | ')
+        if (-not $script:LastError) { $script:LastError = 'TCP port responded, but SOCKS5 HTTPS CONNECT could not be verified.' }
+    }
     return $null
 }
 
@@ -394,7 +407,12 @@ try {
             Write-ScanState "Skipped unreachable/failed server: $($c.ip):$($c.port)" "سرور $($c.ip):$($c.port) قابل استفاده تشخیص داده نشد: $script:LastError" @($successful.ToArray())
         }
     }
-    if ($successful.Count -eq 0) { throw 'هیچ‌یک از سرورهای عمومی از این شبکه اتصال SOCKS5 و HTTPS برقرار نکرد. ممکن است پورت‌های خروجی مسدود باشند یا پروکسی‌ها خاموش باشند. جزئیات هر مقصد در گزارش اسکن ثبت شده است؛ یک سرور خصوصی معتبر را هم می‌توانی دستی وارد کنی.' }
+    if ($successful.Count -eq 0) {
+        if ($script:TlsCertificateErrorCount -gt 0) {
+            throw 'اسکن به خطای اعتماد گواهی TLS رسید (curl 60 / SEC_E_UNTRUSTED_ROOT). این خطا به‌تنهایی ثابت نمی‌کند پروکسی خاموش است. Rahgozar برای امنیت، بررسی گواهی را دور نمی‌زند؛ گواهی/زنجیره اعتماد ویندوز یا گواهی‌ای که مسیر پروکسی ارائه می‌کند باید معتبر شود.'
+        }
+        throw 'هیچ‌یک از سرورهای عمومی از این شبکه اتصال SOCKS5 و HTTPS برقرار نکرد. ممکن است پورت‌های خروجی مسدود باشند یا پروکسی‌ها خاموش باشند. جزئیات هر مقصد در گزارش اسکن ثبت شده است؛ یک سرور خصوصی معتبر را هم می‌توانی دستی وارد کنی.'
+    }
     $ranked = @($successful | Sort-Object @{Expression={ if ($_.SpeedMeasured) { 1 } else { 0 } }; Descending=$true}, @{Expression='Mbps'; Descending=$true}, @{Expression='Latency'; Ascending=$true})
     $top = @($ranked | Select-Object -First 5)
 
