@@ -26,11 +26,67 @@ function Write-ScanState([string]$Status, [string]$Log, [object[]]$Results, [boo
 }
 
 function Get-ProxyList([string]$Protocol) {
-    $url = "https://cdn.jsdelivr.net/gh/ProxyScrape/free-proxy-list@main/proxies/protocols/$Protocol/data.json"
-    $data = Invoke-RestMethod -Uri $url -TimeoutSec 25
-    return @($data)
-}
+    # HProxy provides a live, pre-verified pool with latency and uptime metadata.
+    # Keep ProxyScrape as a secondary source so a temporary provider outage does
+    # not prevent scanning. Every candidate is still tested locally below.
+    $combined = New-Object System.Collections.ArrayList
+    $seen = @{}
+    $normalizedProtocol = $Protocol.ToLowerInvariant()
 
+    try {
+        $uri = "https://hproxy.com/api/proxy-list?format=json&protocol=$normalizedProtocol&limit=10000&min_uptime_pct=35&max_latency_ms=1800"
+        $hproxyRows = @(Invoke-RestMethod -Uri $uri -TimeoutSec 25)
+        foreach ($row in $hproxyRows) {
+            $ip = [string]$row.ip
+            $portValue = 0
+            if (-not [int]::TryParse([string]$row.port, [ref]$portValue)) { continue }
+            if ([string]::IsNullOrWhiteSpace($ip) -or $portValue -lt 1 -or $portValue -gt 65535) { continue }
+            $protocolValues = @($row.protocols | ForEach-Object { [string]$_ })
+            if ($protocolValues.Count -gt 0 -and (($protocolValues -join ',').ToLowerInvariant() -notmatch [regex]::Escape($normalizedProtocol))) { continue }
+            $key = $ip + ':' + $portValue
+            if ($seen.ContainsKey($key)) { continue }
+            $latency = 999999
+            if ($null -ne $row.latency_ms) { try { $latency = [int][math]::Round([double]$row.latency_ms) } catch {} }
+            $uptime = 50.0
+            if ($null -ne $row.uptime_pct) { try { $uptime = [double]$row.uptime_pct } catch {} }
+            elseif ($null -ne $row.uptime_24h) { try { $uptime = [double]$row.uptime_24h } catch {} }
+            $country = [string]$row.country_code
+            $seen[$key] = $true
+            [void]$combined.Add([pscustomobject]@{
+                protocol=$normalizedProtocol; ip=$ip; port=$portValue
+                country_code=$country; latency_ms=$latency; uptime_percent=$uptime
+                source='HProxy'
+            })
+        }
+    } catch {
+        # Continue to the secondary source below.
+    }
+
+    try {
+        $proxyScrapeUrl = "https://cdn.jsdelivr.net/gh/ProxyScrape/free-proxy-list@main/proxies/protocols/$normalizedProtocol/data.json"
+        $proxyScrapeRows = @(Invoke-RestMethod -Uri $proxyScrapeUrl -TimeoutSec 25)
+        foreach ($row in $proxyScrapeRows) {
+            $ip = [string]$row.ip
+            $portValue = 0
+            if (-not [int]::TryParse([string]$row.port, [ref]$portValue)) { continue }
+            if ([string]::IsNullOrWhiteSpace($ip) -or $portValue -lt 1 -or $portValue -gt 65535) { continue }
+            $key = $ip + ':' + $portValue
+            if ($seen.ContainsKey($key)) { continue }
+            $seen[$key] = $true
+            [void]$combined.Add([pscustomobject]@{
+                protocol=$normalizedProtocol; ip=$ip; port=$portValue
+                country_code=[string]$row.country_code
+                latency_ms=[int]$row.latency_ms
+                uptime_percent=[double]$row.uptime_percent
+                source='ProxyScrape'
+            })
+        }
+    } catch {
+        if ($combined.Count -eq 0) { throw "HProxy and ProxyScrape proxy feeds are unavailable. $($_.Exception.Message)" }
+    }
+
+    return @($combined.ToArray())
+}
 function Read-ExactBytes([System.IO.Stream]$Stream,[int]$Length) {
     $buffer = New-Object byte[] $Length
     $offset = 0
