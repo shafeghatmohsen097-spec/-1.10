@@ -8,6 +8,7 @@ $ErrorActionPreference = 'Stop'
 $script:Sequence = 0
 $script:LastError = $null
 $script:TlsCertificateErrorCount = 0
+$script:YouTubeTlsCertificateErrorCount = 0
 
 function Write-ScanState([string]$Status, [string]$Log, [object[]]$Results, [bool]$Done=$false, [string]$ErrorMessage=$null, $Best=$null) {
     $script:Sequence++
@@ -227,25 +228,30 @@ function Invoke-CurlProxyProbe($CurlPath,[string]$ProxyUrl,[string]$Url,[int]$Ti
 }
 
 function Test-YouTubeAccess($Candidate) {
-    # Verify that this exact proxy can resolve and establish HTTPS to YouTube.
+    # Verify this exact proxy. A TLS trust failure is inconclusive, not a YouTube block.
     # socks5h delegates DNS resolution to the proxy rather than the local network.
     $curl = Get-Command 'curl.exe' -ErrorAction SilentlyContinue
-    if (-not $curl) { return [pscustomobject]@{ Works=$false; Detail='curl.exe not found' } }
+    if (-not $curl) { return [pscustomobject]@{ Works=$false; TlsCertificateError=$false; Detail='curl.exe not found' } }
     $proxyUrl = "socks5h://$($Candidate.IP):$($Candidate.Port)"
     $targets = @(
         'https://www.youtube.com/generate_204',
         'https://www.youtube.com/robots.txt'
     )
     $details = New-Object System.Collections.ArrayList
+    $tlsCertificateError = $false
     foreach ($url in $targets) {
         $probe = Invoke-CurlProxyProbe $curl.Source $proxyUrl $url 4
         if ($probe.ExitCode -eq 0 -and $probe.Parsed -and $probe.HttpCode -ge 200 -and $probe.HttpCode -lt 400) {
-            return [pscustomobject]@{ Works=$true; Detail="HTTP $($probe.HttpCode) from $url" }
+            return [pscustomobject]@{ Works=$true; TlsCertificateError=$false; Detail="HTTP $($probe.HttpCode) from $url" }
+        }
+        if ($probe.TlsCertificateError) {
+            $tlsCertificateError = $true
+            $script:YouTubeTlsCertificateErrorCount++
         }
         $detail = if ($probe.Error) { $probe.Error } elseif ($probe.Parsed) { "HTTP $($probe.HttpCode)" } else { "curl exit $($probe.ExitCode)" }
         [void]$details.Add("$url : $detail")
     }
-    return [pscustomobject]@{ Works=$false; Detail=(@($details.ToArray()) -join ' | ') }
+    return [pscustomobject]@{ Works=$false; TlsCertificateError=[bool]$tlsCertificateError; Detail=(@($details.ToArray()) -join ' | ') }
 }
 
 function Test-ProxySpeed($Candidate) {
@@ -430,14 +436,23 @@ try {
             [void]$youtubeCandidates.Add($r)
             Write-ScanState 'YouTube test succeeded.' "دسترسی YouTube از طریق $($r.IP):$($r.Port) تأیید شد: $($yt.Detail)" @($successful.ToArray())
         } else {
-            Write-ScanState 'YouTube unavailable through this proxy.' "این پروکسی به YouTube دسترسی نداد: $($r.IP):$($r.Port) | $($yt.Detail)" @($successful.ToArray())
+            if ($yt.TlsCertificateError) {
+                Write-ScanState 'YouTube TLS certificate could not be verified.' "آزمون YouTube برای $($r.IP):$($r.Port) به‌علت خطای اعتماد گواهی TLS نامشخص ماند؛ این نتیجه به معنی مسدود بودن YouTube یا خاموش بودن پروکسی نیست. | $($yt.Detail)" @($successful.ToArray())
+            } else {
+                Write-ScanState 'YouTube unavailable through this proxy.' "این پروکسی به YouTube دسترسی تأییدشده نداد: $($r.IP):$($r.Port) | $($yt.Detail)" @($successful.ToArray())
+            }
         }
     }
 
     if ($youtubeCandidates.Count -eq 0) {
         $finalResults = @($successful.ToArray())
-        $message = 'هیچ‌یک از ۵ سرور برتر نتوانست به YouTube وصل شود. سرورها ممکن است خاموش نباشند، اما دسترسی به YouTube را نمی‌دهند؛ اتصال سراسری برای YouTube با آن‌ها انتخاب نشد. سرور خصوصی یا پروکسی دیگری لازم است.'
-        Write-ScanState 'No YouTube-capable proxy found.' $message $finalResults $true $message $null
+        if ($script:YouTubeTlsCertificateErrorCount -gt 0) {
+            $message = 'آزمون YouTube برای یک یا چند پروکسی به خطای اعتماد گواهی TLS (curl 60 / SEC_E_UNTRUSTED_ROOT) رسید. بنابراین دسترسی YouTube قابل تأیید یا رد نیست؛ این خطا به‌تنهایی نشانه مسدود بودن YouTube یا خاموش بودن پروکسی نیست. نتیجه‌های اتصال عمومی حفظ شده‌اند. اعتبارسنجی TLS عمداً غیرفعال نشده است.'
+            Write-ScanState 'YouTube test inconclusive: TLS trust error.' $message $finalResults $true $message $null
+        } else {
+            $message = 'هیچ‌یک از ۵ سرور برتر نتوانست اتصال HTTPS به YouTube را تأیید کند. این سرورها ممکن است برای سایت‌های دیگر کار کنند، اما دسترسی YouTube با آن‌ها تأیید نشد.'
+            Write-ScanState 'No YouTube-capable proxy found.' $message $finalResults $true $message $null
+        }
         exit 0
     }
 
