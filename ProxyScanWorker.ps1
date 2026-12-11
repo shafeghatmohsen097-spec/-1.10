@@ -34,8 +34,14 @@ function Get-ProxyList([string]$Protocol) {
     $normalizedProtocol = $Protocol.ToLowerInvariant()
 
     try {
-        $uri = "https://hproxy.com/api/proxy-list?format=json&protocol=$normalizedProtocol&limit=10000&min_uptime_pct=35&max_latency_ms=1800"
-        $hproxyRows = @(Invoke-RestMethod -Uri $uri -TimeoutSec 25)
+        $uri = "https://hproxy.com/api/proxy-list?format=json&protocol=$normalizedProtocol"
+        $hproxyResponse = Invoke-RestMethod -Uri $uri -TimeoutSec 25
+        # The documented API returns a JSON array. Also accept common wrapper shapes
+        # so a harmless response-format change does not silently produce zero rows.
+        if ($hproxyResponse -is [System.Array]) { $hproxyRows = @($hproxyResponse) }
+        elseif ($null -ne $hproxyResponse.data) { $hproxyRows = @($hproxyResponse.data) }
+        elseif ($null -ne $hproxyResponse.proxies) { $hproxyRows = @($hproxyResponse.proxies) }
+        else { $hproxyRows = @($hproxyResponse) }
         foreach ($row in $hproxyRows) {
             $ip = [string]$row.ip
             $portValue = 0
@@ -50,7 +56,7 @@ function Get-ProxyList([string]$Protocol) {
             $uptime = 50.0
             if ($null -ne $row.uptime_pct) { try { $uptime = [double]$row.uptime_pct } catch {} }
             elseif ($null -ne $row.uptime_24h) { try { $uptime = [double]$row.uptime_24h } catch {} }
-            $country = [string]$row.country_code
+            $country = [string]$(if ($row.country_code) { $row.country_code } else { $row.country })
             $seen[$key] = $true
             [void]$combined.Add([pscustomobject]@{
                 protocol=$normalizedProtocol; ip=$ip; port=$portValue
@@ -344,8 +350,14 @@ try {
     $rows = Get-ProxyList 'socks5'
     foreach ($r in $rows) {
         if ($Port -gt 0 -and [int]$r.port -ne $Port) { continue }
-        if ($Country -ne 'همه کشورها' -and [string]$r.country_code -ne $Country) { continue }
-        if ([double]$r.latency_ms -gt 1800 -or [double]$r.uptime_percent -lt 35) { continue }
+        # An all-countries scan must not depend on localized UI labels or optional geo metadata.
+        $countryFilter = ([string]$Country).Trim()
+        $allCountryValues = @('', '*', 'all', 'all countries', 'همه کشورها', 'همهٔ کشورها', 'تمام کشورها', 'جهانی')
+        if ($allCountryValues -notcontains $countryFilter.ToLowerInvariant() -and $allCountryValues -notcontains $countryFilter) {
+            if ([string]::IsNullOrWhiteSpace([string]$r.country_code) -or ([string]$r.country_code -ne $countryFilter)) { continue }
+        }
+        # Do not discard unknown or slower public proxies here. Measure them locally
+        # and rank by real connectivity/speed instead of trusting feed metadata.
         $all += [pscustomobject]@{ protocol='socks5'; ip=[string]$r.ip; port=[int]$r.port; country_code=[string]$r.country_code; latency_ms=[int]$r.latency_ms; uptime_percent=[double]$r.uptime_percent }
     }
     $candidates = @($all | Sort-Object latency_ms | Select-Object -First 18)
